@@ -1,0 +1,90 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import os
+from pathlib import Path
+import re
+
+import sys
+
+import pytest
+
+# Make the harness package importable under both `./e2e test` and bare pytest.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from harness.artifacts import collect_host_logs, collect_logs, save_screenshot
+from harness.vm import E2E_STATE_DIR, Vm, load_state
+
+DEFAULT_RUN_DIR = E2E_STATE_DIR / "artifacts" / (
+    "pytest-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+)
+RUN_DIR = Path(os.environ.get("E2E_ARTIFACT_DIR", DEFAULT_RUN_DIR))
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line("markers", "requires_drm: requires a DRM deployment")
+    config.addinivalue_line(
+        "markers", "xfail_stock: expected to fail with the stock deployment"
+    )
+
+
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    state = load_state() or {}
+    variant = state.get("variant", "stock")
+    if item.get_closest_marker("requires_drm") and variant != "drm":
+        pytest.skip("requires DRM deployment")
+    if item.get_closest_marker("xfail_stock") and variant == "stock":
+        pytest.xfail("expected failure with stock deployment")
+
+
+@pytest.fixture(scope="session")
+def controlled() -> Vm:
+    return Vm("controlled")
+
+
+@pytest.fixture(scope="session")
+def controller() -> Vm:
+    return Vm("controller")
+
+
+@pytest.fixture(scope="session")
+def variant() -> str:
+    return str((load_state() or {}).get("variant", "stock"))
+
+
+@pytest.fixture
+def clean_run(
+    request: pytest.FixtureRequest, controlled: Vm, controller: Vm
+):
+    safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", request.node.nodeid)
+    test_dir = RUN_DIR / safe_name
+    test_dir.mkdir(parents=True, exist_ok=True)
+    previous = os.environ.get("E2E_ARTIFACT_DIR")
+    os.environ["E2E_ARTIFACT_DIR"] = str(test_dir)
+    try:
+        for vm in (controlled, controller):
+            vm.start()
+            vm.wait_ssh()
+        yield test_dir
+    finally:
+        for vm in (controlled, controller):
+            try:
+                save_screenshot(vm, "final")
+            except Exception as error:
+                (test_dir / f"screenshot-{vm.role}.error.txt").write_text(
+                    str(error), encoding="utf-8"
+                )
+            try:
+                collect_logs(vm)
+            except Exception as error:
+                (test_dir / f"logs-{vm.role}.error.txt").write_text(
+                    str(error), encoding="utf-8"
+                )
+        try:
+            collect_host_logs()
+        except Exception as error:
+            (test_dir / "logs-host.error.txt").write_text(str(error), encoding="utf-8")
+        if previous is None:
+            os.environ.pop("E2E_ARTIFACT_DIR", None)
+        else:
+            os.environ["E2E_ARTIFACT_DIR"] = previous

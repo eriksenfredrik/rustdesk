@@ -1,0 +1,74 @@
+#cloud-config
+hostname: rd-controller
+# See controlled/user-data: unreachable NTP must not block cloud-final.
+bootcmd:
+  - systemctl stop --no-block systemd-time-wait-sync.service
+  - systemctl mask systemd-time-wait-sync.service
+package_update: true
+packages:
+  - xorg-server
+  - xorg-xrandr
+  - xorg-xinit
+  - lightdm
+  - lightdm-gtk-greeter
+  - openbox
+  - xterm
+  - xdotool
+  - scrot
+  - xclip
+  - imagemagick
+  - qemu-guest-agent
+  - openssh
+  - rsync
+  - gtk3
+  - libappindicator-gtk3
+  - noto-fonts
+
+groups:
+  - autologin
+
+users:
+  - name: testuser
+    uid: 1000
+    groups: [wheel, autologin]
+    shell: /bin/bash
+    lock_passwd: true
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    ssh_authorized_keys:
+      - @SSH_PUBKEY@
+
+write_files:
+  - path: /etc/lightdm/lightdm.conf.d/50-autologin.conf
+    permissions: '0644'
+    content: |
+      [Seat:*]
+      autologin-user=testuser
+      autologin-session=openbox
+  - path: /home/testuser/.config/openbox/autostart
+    owner: testuser:testuser
+    defer: true
+    permissions: '0755'
+    content: |
+      xrandr --output $(xrandr | awk '/ connected/{print $1; exit}') --mode 1920x1080 &
+      xterm &
+
+runcmd:
+  - groupadd -f autologin
+  - usermod -aG autologin testuser
+  - chown -R testuser:testuser /home/testuser
+  - systemctl enable lightdm qemu-guest-agent sshd
+  - systemctl enable serial-getty@ttyS0
+  # The Arch cloud image bootloader should be verified when its layout changes.
+  - |
+    if [ -d /boot/loader/entries ]; then
+      sed -i '/^options /{/console=ttyS0,115200/!s/$/ console=ttyS0,115200/}' /boot/loader/entries/*.conf
+    elif [ -f /etc/default/grub ]; then
+      sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/s/"$/ console=ttyS0,115200"/' /etc/default/grub
+      grub-mkconfig -o /boot/grub/grub.cfg
+    fi
+  - touch /etc/e2e-provisioned
+
+power_state:
+  mode: poweroff
+  timeout: 300
+  condition: true

@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import os
+from pathlib import Path
+import shlex
+import socket
+import subprocess
+import sys
+import time
+
+from harness.vm import E2E_STATE_DIR, VM_SPECS, Vm, load_state
+
+ROOT = Path(__file__).resolve().parent
+
+
+def roles(value: str | None) -> list[str]:
+    return [value] if value else ["controlled", "controller"]
+
+
+def exec_script(relative: str, arguments: list[str]) -> None:
+    script = ROOT / relative
+    os.execv(script, [str(script), *arguments])
+
+
+def wait_graphical(vm: Vm, timeout: float = 120) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        shell = vm.ssh("pgrep -u 1000 -x gnome-shell", check=False)
+        if shell.returncode == 0:
+            try:
+                vm.get_session_env()
+                return
+            except RuntimeError:
+                pass
+        time.sleep(2)
+    raise TimeoutError(f"graphical session did not become ready on {vm.name}")
+
+
+def cmd_up(args: argparse.Namespace) -> int:
+    for role in roles(args.vm):
+        vm = Vm(role)
+        vm.start()
+        vm.wait_ssh()
+        print(f"{vm.name}: {vm.state()}, SSH ready")
+    return 0
+
+
+def cmd_down(args: argparse.Namespace) -> int:
+    for role in roles(args.vm):
+        vm = Vm(role)
+        vm.stop()
+        print(f"{vm.name}: {vm.state()}")
+    return 0
+
+
+def cmd_reset(args: argparse.Namespace) -> int:
+    for role in roles(args.vm):
+        vm = Vm(role)
+        snapshot = vm.snapshot_revert()
+        vm.wait_ssh()
+        if role == "controlled":
+            wait_graphical(vm)
+        print(f"{vm.name}: reverted to {snapshot}, ready")
+    return 0
+
+
+def cmd_test(args: argparse.Namespace) -> int:
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    artifact = E2E_STATE_DIR / "artifacts" / timestamp
+    artifact.mkdir(parents=True, exist_ok=False)
+    environment = os.environ.copy()
+    environment["E2E_STATE_DIR"] = str(E2E_STATE_DIR)
+    environment["E2E_ARTIFACT_DIR"] = str(artifact)
+    environment["E2E_RUN_START"] = datetime.now(timezone.utc).isoformat(
+        timespec="seconds"
+    )
+    forwarded = args.pytest_args
+    if forwarded[:1] == ["--"]:
+        forwarded = forwarded[1:]
+    return subprocess.call(
+        [sys.executable, "-m", "pytest", "tests/", "-v", *forwarded],
+        cwd=ROOT,
+        env=environment,
+    )
+
+
+def cmd_ssh(args: argparse.Namespace) -> int:
+    vm = Vm(args.vm)
+    command = shlex.join(args.command) if args.command else None
+    argv = vm.ssh_args()
+    if command:
+        argv.append(command)
+    os.execvp(argv[0], argv)
+
+
+def cmd_screenshot(args: argparse.Namespace) -> int:
+    vm = Vm(args.vm)
+    if args.output:
+        output = Path(args.output)
+    else:
+        base = Path(os.environ.get("E2E_ARTIFACT_DIR", Path.cwd()))
+        output = base / f"{vm.role}.png"
+    vm.screenshot(output)
+    print(output)
+    return 0
+
+
+def reachable(ip: str, port: int, timeout: float = 0.5) -> bool:
+    try:
+        with socket.create_connection((ip, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def cmd_status(_args: argparse.Namespace) -> int:
+    print(f"{'VM':<16} {'State':<12} {'Snapshot':<14} {'SSH':<5}")
+    for role in ("controlled", "controller"):
+        vm = Vm(role)
+        try:
+            state = vm.state()
+            snapshots = [
+                name for name in ("pristine", "pristine-off") if vm.snapshot_exists(name)
+            ]
+        except subprocess.CalledProcessError:
+            state, snapshots = "undefined", []
+        ssh = "yes" if reachable(vm.ip, 22) else "no"
+        print(f"{vm.name:<16} {state:<12} {','.join(snapshots) or '-':<14} {ssh:<5}")
+
+    for service in ("hbbs.service", "hbbr.service"):
+        result = subprocess.run(
+            ["systemctl", "is-active", service], capture_output=True, text=True
+        )
+        print(f"{service}: {result.stdout.strip() or 'unknown'}")
+    state_data = load_state()
+    if state_data:
+        print(f"variant: {state_data.get('variant', 'unknown')}")
+        for role in ("controlled", "controller"):
+            peer = state_data.get(role, {})
+            print(f"{role} ID: {peer.get('id', 'not deployed')}")
+    else:
+        print("deployment state: not deployed")
+    return 0
+
+
+def parser() -> argparse.ArgumentParser:
+    result = argparse.ArgumentParser(
+        description="RustDesk Linux VM E2E harness",
+        epilog="virsh uses sudo when the current user is not in libvirt; sudo may prompt.",
+    )
+    commands = result.add_subparsers(dest="subcommand", required=True)
+    commands.add_parser("setup-host").set_defaults(
+        func=lambda args: exec_script("host/setup-host.sh", [])
+    )
+    images = commands.add_parser("build-images")
+    images.add_argument("--force", action="store_true")
+    images.set_defaults(
+        func=lambda args: exec_script(
+            "images/build-images.sh", ["--force"] if args.force else []
+        )
+    )
+    deploy = commands.add_parser("deploy")
+    deploy.add_argument("bundle")
+    deploy.add_argument("--vm", choices=("controlled", "controller", "both"))
+    deploy.add_argument("--variant", choices=("stock", "drm"))
+    deploy.add_argument("--libdrmtap")
+
+    def deploy_args(args: argparse.Namespace) -> list[str]:
+        values = [args.bundle]
+        for option in ("vm", "variant", "libdrmtap"):
+            value = getattr(args, option)
+            if value:
+                values.extend((f"--{option}", value))
+        return values
+
+    deploy.set_defaults(func=lambda args: exec_script("deploy/deploy.sh", deploy_args(args)))
+    for name, function in (("up", cmd_up), ("down", cmd_down), ("reset", cmd_reset)):
+        command = commands.add_parser(name)
+        command.add_argument("vm", nargs="?", choices=("controlled", "controller"))
+        command.set_defaults(func=function)
+    tests = commands.add_parser("test")
+    tests.add_argument("pytest_args", nargs=argparse.REMAINDER)
+    tests.set_defaults(func=cmd_test)
+    ssh = commands.add_parser("ssh")
+    ssh.add_argument("vm", choices=("controlled", "controller"))
+    ssh.add_argument("command", nargs=argparse.REMAINDER)
+    ssh.set_defaults(func=cmd_ssh)
+    screenshot = commands.add_parser("screenshot")
+    screenshot.add_argument("vm", choices=("controlled", "controller"))
+    screenshot.add_argument("output", nargs="?")
+    screenshot.set_defaults(func=cmd_screenshot)
+    commands.add_parser("status").set_defaults(func=cmd_status)
+    return result
+
+
+def main() -> int:
+    args = parser().parse_args()
+    return int(args.func(args) or 0)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

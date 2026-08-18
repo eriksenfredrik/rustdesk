@@ -1,0 +1,147 @@
+#cloud-config
+hostname: rd-controlled
+# The image enables systemd-time-wait-sync, and cloud-final orders itself after
+# time-sync.target. When NTP is unreachable (common behind NAT), the final stage
+# (package install, runcmd) would never run. KVM guests get usable time from
+# kvm-clock, so drop the wait.
+bootcmd:
+  - systemctl stop --no-block systemd-time-wait-sync.service
+  - systemctl mask systemd-time-wait-sync.service
+package_update: true
+packages:
+  # Keep this minimal instead of installing the gnome group or
+  # gnome-initial-setup, which adds the first-boot wizard and about 1 GB of apps.
+  - gdm
+  - gnome-shell
+  - gnome-session
+  - gnome-settings-daemon
+  - gnome-control-center
+  - mutter
+  - xdg-desktop-portal-gnome
+  - xdg-desktop-portal-gtk
+  - pipewire
+  - wireplumber
+  - gnome-console
+  - gnome-text-editor
+  - noto-fonts
+  - qemu-guest-agent
+  - spice-vdagent
+  - openssh
+  - rsync
+  - python-gobject
+  - gtk4
+  - wl-clipboard
+
+users:
+  - name: testuser
+    uid: 1000
+    groups: [wheel]
+    shell: /bin/bash
+    lock_passwd: true
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    ssh_authorized_keys:
+      - @SSH_PUBKEY@
+
+write_files:
+  - path: /etc/gdm/custom.conf
+    permissions: '0644'
+    content: |
+      [daemon]
+      AutomaticLoginEnable=True
+      AutomaticLogin=testuser
+  - path: /etc/dconf/profile/user
+    permissions: '0644'
+    content: |
+      user-db:user
+      system-db:local
+  - path: /etc/dconf/db/local.d/00-e2e
+    permissions: '0644'
+    content: |
+      [org/gnome/desktop/session]
+      idle-delay=uint32 0
+
+      [org/gnome/desktop/screensaver]
+      lock-enabled=false
+
+      [org/gnome/settings-daemon/plugins/power]
+      sleep-inactive-ac-type='nothing'
+
+      [org/gnome/desktop/interface]
+      enable-animations=false
+
+      [org/gnome/desktop/notifications]
+      show-banners=false
+  # Verify the Virtual-1 connector name if the virtio-gpu device changes.
+  # Files owned by testuser must use defer, because plain write_files runs
+  # before the users module creates the account.
+  - path: /home/testuser/.config/monitors.xml
+    owner: testuser:testuser
+    defer: true
+    permissions: '0644'
+    content: |
+      <monitors version="2">
+        <configuration>
+          <logicalmonitor>
+            <x>0</x>
+            <y>0</y>
+            <scale>1</scale>
+            <primary>yes</primary>
+            <monitor>
+              <monitorspec>
+                <connector>Virtual-1</connector>
+                <vendor>unknown</vendor>
+                <product>unknown</product>
+                <serial>unknown</serial>
+              </monitorspec>
+              <mode>
+                <width>1920</width>
+                <height>1080</height>
+                <rate>60</rate>
+              </mode>
+            </monitor>
+          </logicalmonitor>
+        </configuration>
+      </monitors>
+  - path: /home/testuser/.local/share/keyrings/default
+    owner: testuser:testuser
+    defer: true
+    permissions: '0600'
+    content: |
+      Default_keyring
+  - path: /home/testuser/.local/share/keyrings/Default_keyring.keyring
+    owner: testuser:testuser
+    defer: true
+    permissions: '0600'
+    content: |
+      [keyring]
+      display-name=Default_keyring
+      ctime=0
+      mtime=0
+      lock-on-idle=false
+      lock-after=false
+  - path: /home/testuser/.config/gnome-initial-setup-done
+    owner: testuser:testuser
+    defer: true
+    permissions: '0644'
+    content: |
+      yes
+
+runcmd:
+  - dconf update
+  - chown -R testuser:testuser /home/testuser
+  - systemctl enable gdm qemu-guest-agent sshd
+  - systemctl enable serial-getty@ttyS0
+  # The Arch cloud image bootloader should be verified when its layout changes.
+  - |
+    if [ -d /boot/loader/entries ]; then
+      sed -i '/^options /{/console=ttyS0,115200/!s/$/ console=ttyS0,115200/}' /boot/loader/entries/*.conf
+    elif [ -f /etc/default/grub ]; then
+      sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/s/"$/ console=ttyS0,115200"/' /etc/default/grub
+      grub-mkconfig -o /boot/grub/grub.cfg
+    fi
+  - touch /etc/e2e-provisioned
+
+power_state:
+  mode: poweroff
+  timeout: 300
+  condition: true

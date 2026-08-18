@@ -140,6 +140,20 @@ warn_about_firewall() {
     fi
 }
 
+allow_bridge_through_docker() {
+    # Docker sets the iptables FORWARD policy to DROP, which silently kills all
+    # forwarded traffic for other bridges (VMs lose internet). DOCKER-USER is
+    # Docker's sanctioned hook for user rules and survives Docker restarts.
+    iptables -L DOCKER-USER -n >/dev/null 2>&1 || return 0
+    local direction
+    for direction in -i -o; do
+        if ! iptables -C DOCKER-USER "$direction" virbr-rde2e -j ACCEPT 2>/dev/null; then
+            iptables -I DOCKER-USER "$direction" virbr-rde2e -j ACCEPT
+            log "Allowed virbr-rde2e ($direction) through Docker's FORWARD drop policy"
+        fi
+    done
+}
+
 self_check() {
     local failed=0 info
     log "Self-check summary"
@@ -174,4 +188,5 @@ install_server
 configure_state
 install_units
 warn_about_firewall
+allow_bridge_through_docker
 self_check
