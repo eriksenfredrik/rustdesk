@@ -1,0 +1,18 @@
+[Unit]
+Description=RustDesk E2E relay server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rustdesk-e2e
+WorkingDirectory=/var/lib/rustdesk-e2e/hbbs
+ExecStart=/usr/local/lib/rustdesk-e2e/bin/hbbr
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+ReadWritePaths=/var/lib/rustdesk-e2e/hbbs
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+<network>
+  <name>rustdesk-e2e</name>
+  <forward mode='nat'/>
+  <bridge name='virbr-rde2e'/>
+  <ip address='192.168.130.1' netmask='255.255.255.0'>
+    <dhcp>
+      <range start='192.168.130.100' end='192.168.130.150'/>
+      <host mac='52:54:00:e2:e0:10' name='rd-controlled' ip='192.168.130.10'/>
+      <host mac='52:54:00:e2:e0:11' name='rd-controller' ip='192.168.130.11'/>
+    </dhcp>
+  </ip>
+</network>
