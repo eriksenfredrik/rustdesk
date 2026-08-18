@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 import os
 from pathlib import Path
 import re
+import subprocess
+import time
 
 import sys
 
@@ -13,6 +15,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from harness.artifacts import collect_host_logs, collect_logs, save_screenshot
+from harness.verify import reset_controller_gui
 from harness.vm import E2E_STATE_DIR, Vm, load_state
 
 DEFAULT_RUN_DIR = E2E_STATE_DIR / "artifacts" / (
@@ -106,6 +109,47 @@ def clean_run(
         for vm in (controlled, controller):
             vm.start()
             vm.wait_ssh()
+        if load_state() is not None:
+            warnings = []
+            try:
+                active = controlled.ssh(
+                    "systemctl is-active rustdesk.service",
+                    timeout=5,
+                    check=False,
+                )
+                if active.stdout.strip() == "active":
+                    controlled.ssh(
+                        "sudo systemctl restart rustdesk.service",
+                        timeout=15,
+                        check=False,
+                    )
+                    deadline = time.monotonic() + 30
+                    while time.monotonic() < deadline:
+                        peer_id = controlled.ssh(
+                            "sudo runuser -u testuser -- env "
+                            "XDG_RUNTIME_DIR=/run/user/1000 rustdesk --get-id",
+                            timeout=5,
+                            check=False,
+                        ).stdout.strip()
+                        if peer_id.isdigit():
+                            break
+                        time.sleep(1)
+                    else:
+                        warnings.append(
+                            "controlled RustDesk user server did not recover within 30 seconds"
+                        )
+                else:
+                    warnings.append("controlled rustdesk.service was not active")
+            except subprocess.TimeoutExpired as error:
+                warnings.append(f"controlled connection-state reset timed out: {error}")
+            try:
+                reset_controller_gui(controller)
+            except (subprocess.SubprocessError, RuntimeError, TimeoutError) as error:
+                warnings.append(f"controller GUI reset failed: {error}")
+            if warnings:
+                (test_dir / "setup-warnings.txt").write_text(
+                    "\n".join(warnings) + "\n", encoding="utf-8"
+                )
         yield test_dir
     finally:
         for vm in (controlled, controller):

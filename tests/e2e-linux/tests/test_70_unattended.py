@@ -45,5 +45,5 @@ def test_unattended_after_reboot(
         save_screenshot(controlled, "unattended")
     finally:
         close_client_window(controller)
-        controlled.snapshot_revert()
-        controlled.wait_ssh()
+        controlled.start()
+        wait_after_reboot(controlled)

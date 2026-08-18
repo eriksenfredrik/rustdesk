@@ -64,6 +64,9 @@ class Vm:
         self.mac = str(VM_SPECS[role]["mac"])
         self._session_cache: tuple[str, dict[str, str]] | None = None
 
+    def clear_session_cache(self) -> None:
+        self._session_cache = None
+
     def virsh(
         self,
         *args: str,
@@ -173,7 +176,12 @@ class Vm:
     def wait_ssh(self, timeout: float = 120) -> None:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            result = self.ssh("true", timeout=10, check=False)
+            try:
+                result = self.ssh("true", timeout=10, check=False)
+            except subprocess.TimeoutExpired:
+                # During a reboot the port may accept before sshd answers, so a
+                # hung probe means "not ready yet", not a failure.
+                continue
             if result.returncode == 0:
                 return
             time.sleep(2)

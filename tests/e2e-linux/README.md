@@ -156,7 +156,7 @@ The controlled and controller VMs request approximately 6 GB of RAM in total. St
 
 GNOME/mutter's one-time ScreenCast portal consent cannot currently be granted programmatically. Mutter refuses the available synthetic-input approaches: it does not expose the virtual-keyboard protocol, and a hot-plugged uinput device is not reliably accepted by the running session. Stock video, input, and clipboard coverage therefore needs either the manual consent seed described above or the DRM variant.
 
-The GTK4 payload applications, `pattern.py` and `input_sink.py`, still need a Wayland/virtio-gpu rendering and window-presentation pass. When launched over SSH into the GNOME session they render with `GSK_RENDERER=cairo`, but do not reliably become the fullscreen foreground surface. This path is exercised only by consent-gated tests on the DRM variant or a seeded stock VM. `GSK_RENDERER=cairo` is required for GTK4 payload rendering on the virtio-gpu guest.
+The GTK4 payload applications, `pattern.py` and `input_sink.py`, still need a Wayland/virtio-gpu rendering and window-presentation pass. When launched over SSH into the GNOME session they render with `GSK_RENDERER=cairo`, but do not reliably become the fullscreen foreground surface. Video verification therefore compares the RustDesk client view with a simultaneous virsh screenshot of the controlled desktop instead of depending on the synthetic pattern. The input payload remains relevant to consent-gated input tests. `GSK_RENDERER=cairo` is required for GTK4 payload rendering on the virtio-gpu guest.
 
 ## Building rustdesk on Arch (host)
 
