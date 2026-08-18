@@ -98,7 +98,23 @@ pytest tests/ -k smoke
 
 Each `./e2e test` invocation creates `$E2E_STATE_DIR/artifacts/<UTC-timestamp>/`. Function-scoped directories below it contain final VM screenshots, guest journals and RustDesk logs, host `hbbs`/`hbbr` journals, and test-specific captures. Bare pytest runs use a timestamped fallback directory under `$E2E_STATE_DIR/artifacts/` when `E2E_ARTIFACT_DIR` is unset.
 
-Tests marked `requires_drm` are skipped unless `state.json` records the `drm` variant. Tests marked `xfail_stock` are expected to fail for a stock deployment while remaining normal tests for the DRM variant.
+### Wayland consent and test markers
+
+An incoming controlled-side connection encounters two independent consent gates. RustDesk's connection-manager prompt is disabled for harness connections by password approval and permanent-password verification. GNOME's xdg-desktop-portal ScreenCast dialog is separate: it gates video capture, but does not gate the connection or RustDesk's root-service input path. The DRM variant bypasses the portal capture gate.
+
+The test markers describe these differences:
+
+- `requires_drm` skips functionality that cannot operate through stock Wayland capture, such as the login screen.
+- `xfail_stock` runs on both variants but records the known stock limitation as an expected failure. Strict uses catch unexpected stock successes.
+- `needs_screencast_consent` runs automatically with DRM. On stock it runs only when the controlled user's RustDesk configuration contains a saved `wayland-restore-token`; otherwise it skips with instructions to seed consent.
+
+To seed stock ScreenCast consent once, open the controlled VM's SPICE console and initiate a RustDesk connection:
+
+```bash
+virt-viewer rd-controlled
+```
+
+In the GNOME **Share Screen** dialog, select the screen, check **Remember this selection**, and click **Share**. Confirm that `~/.config/rustdesk/RustDesk_local.toml` contains `wayland-restore-token`. To preserve the grant in a reusable image, recreate or update the `pristine` snapshot after seeding it. The DRM variant requires no portal interaction or consent seed.
 
 ## Building rustdesk on Arch (host)
 

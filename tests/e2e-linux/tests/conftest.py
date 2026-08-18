@@ -26,6 +26,10 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers", "xfail_stock: expected to fail with the stock deployment"
     )
+    config.addinivalue_line(
+        "markers",
+        "needs_screencast_consent: requires DRM capture or a saved stock portal consent",
+    )
 
 
 def pytest_runtest_setup(item: pytest.Item) -> None:
@@ -33,8 +37,21 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
     variant = state.get("variant", "stock")
     if item.get_closest_marker("requires_drm") and variant != "drm":
         pytest.skip("requires DRM deployment")
-    if item.get_closest_marker("xfail_stock") and variant == "stock":
-        pytest.xfail("expected failure with stock deployment")
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    variant = (load_state() or {}).get("variant", "stock")
+    if variant != "stock":
+        return
+    for item in items:
+        marker = item.get_closest_marker("xfail_stock")
+        if marker:
+            item.add_marker(
+                pytest.mark.xfail(
+                    reason="expected failure with stock deployment",
+                    strict=bool(marker.kwargs.get("strict", False)),
+                )
+            )
 
 
 @pytest.fixture(scope="session")
@@ -50,6 +67,30 @@ def controller() -> Vm:
 @pytest.fixture(scope="session")
 def variant() -> str:
     return str((load_state() or {}).get("variant", "stock"))
+
+
+@pytest.fixture(scope="session")
+def screencast_consent(controlled: Vm, variant: str) -> bool:
+    if variant == "drm":
+        return True
+    controlled.start()
+    controlled.wait_ssh()
+    result = controlled.ssh(
+        "grep -q 'wayland-restore-token' "
+        "/home/testuser/.config/rustdesk/RustDesk_local.toml",
+        check=False,
+    )
+    return result.returncode == 0
+
+
+@pytest.fixture(autouse=True)
+def enforce_screencast_consent(request: pytest.FixtureRequest) -> None:
+    if not request.node.get_closest_marker("needs_screencast_consent"):
+        return
+    if not request.getfixturevalue("screencast_consent"):
+        pytest.skip(
+            "stock Wayland needs a one-time screen-share consent seed; see README"
+        )
 
 
 @pytest.fixture

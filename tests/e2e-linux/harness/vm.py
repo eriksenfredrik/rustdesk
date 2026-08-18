@@ -226,6 +226,18 @@ class Vm:
             if key in wanted
         }
         values.setdefault("XDG_RUNTIME_DIR", "/run/user/1000")
+        # The compositor does not set WAYLAND_DISPLAY in its own environment, so
+        # Wayland client tools (wl-copy/paste, the payload apps) get nothing.
+        # Resolve the live socket from XDG_RUNTIME_DIR instead.
+        if not values.get("WAYLAND_DISPLAY"):
+            runtime = values["XDG_RUNTIME_DIR"]
+            socket = self.ssh(
+                f"ls {shlex.quote(runtime)} 2>/dev/null | "
+                "grep -E '^wayland-[0-9]+$' | head -1",
+                check=False,
+            ).stdout.strip()
+            if socket:
+                values["WAYLAND_DISPLAY"] = socket
         if not values.get("DISPLAY") and self.role == "controller":
             display = self.ssh(
                 "loginctl show-session $(loginctl show-user 1000 -p Display --value) "
@@ -248,7 +260,13 @@ class Vm:
         assignments = " ".join(
             f"{key}={shlex.quote(value)}" for key, value in env.items() if value
         )
-        return self.ssh(f"env {assignments} {cmd}", timeout=timeout, check=check)
+        # Wrap in `sh -c` so the environment covers the whole command, including
+        # every stage of a pipeline — `env VAR=x a | b` sets VAR only for `a`.
+        return self.ssh(
+            f"env {assignments} sh -c {shlex.quote(cmd)}",
+            timeout=timeout,
+            check=check,
+        )
 
     def screenshot(self, path: str | Path) -> Path:
         destination = Path(path)
