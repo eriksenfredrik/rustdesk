@@ -82,8 +82,8 @@ case $VARIANT in
     *) log "Invalid variant: $VARIANT"; exit 2 ;;
 esac
 
-if [[ ! -x "$BUNDLE_DIR/rustdesk" || ! -f "$BUNDLE_DIR/lib/liblibrustdesk.so" ]]; then
-    log "Bundle must contain rustdesk and lib/liblibrustdesk.so"
+if [[ ! -x "$BUNDLE_DIR/rustdesk" || ! -f "$BUNDLE_DIR/lib/librustdesk.so" ]]; then
+    log "Bundle must contain rustdesk and lib/librustdesk.so"
     exit 1
 fi
 if [[ "$VARIANT" == drm && -z "$LIBDRMTAP" ]]; then

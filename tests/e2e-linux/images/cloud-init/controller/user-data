@@ -21,6 +21,10 @@ packages:
   - openssh
   - rsync
   - gtk3
+  # RustDesk client runtime deps (audio + gstreamer video pipeline).
+  - libpulse
+  - gstreamer
+  - gst-plugins-base-libs
   - libappindicator-gtk3
   - noto-fonts
 

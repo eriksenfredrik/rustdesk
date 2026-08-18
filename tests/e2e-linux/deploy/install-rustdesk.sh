@@ -50,7 +50,7 @@ for value in "$RENDEZVOUS" "$KEY" "$PASSWORD"; do
     fi
 done
 if [[ ! -x /tmp/rustdesk-e2e/bundle/rustdesk || \
-      ! -f /tmp/rustdesk-e2e/bundle/lib/liblibrustdesk.so ]]; then
+      ! -f /tmp/rustdesk-e2e/bundle/lib/librustdesk.so ]]; then
     log "Staged RustDesk bundle is incomplete"
     exit 1
 fi

@@ -197,7 +197,14 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
-    args = parser().parse_args()
+    argv = sys.argv[1:]
+    # argparse REMAINDER cannot start with an option (`e2e test -k foo`), so
+    # split the pytest arguments off before parsing.
+    if argv and argv[0] == "test":
+        args = parser().parse_args(["test"])
+        args.pytest_args = argv[1:]
+        return int(cmd_test(args) or 0)
+    args = parser().parse_args(argv)
     return int(args.func(args) or 0)
 
 

@@ -31,6 +31,10 @@ packages:
   - python-gobject
   - gtk4
   - wl-clipboard
+  # RustDesk client runtime deps (audio + gstreamer video pipeline).
+  - libpulse
+  - gstreamer
+  - gst-plugins-base-libs
 
 users:
   - name: testuser

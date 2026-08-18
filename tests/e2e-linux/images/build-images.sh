@@ -49,6 +49,9 @@ as_invoking_user() {
 
 prepare_directories() {
     install -d -m 0755 "$DISK_DIR"
+    # Create the state dir explicitly, or the SSH_DIR install below creates the
+    # parent as root and later user-mode tooling cannot write to it.
+    install -d -m 0755 -o "$INVOKING_USER" -g "$INVOKING_USER" "$E2E_STATE_DIR"
     install -d -m 0700 -o "$INVOKING_USER" -g "$INVOKING_USER" "$SSH_DIR"
     install -d -m 0755 -o "$INVOKING_USER" -g "$INVOKING_USER" "$ARTIFACT_DIR"
     if [[ ! -f "$SSH_KEY" || ! -f "$SSH_KEY.pub" ]]; then
