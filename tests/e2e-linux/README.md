@@ -2,6 +2,8 @@
 
 This directory contains an agent-drivable end-to-end test harness for RustDesk. It uses libvirt/QEMU to run a controlled Arch Linux GNOME/Wayland VM and a separate controller VM, with `hbbs` and `hbbr` running on the host to provide an isolated, reproducible remote-desktop environment.
 
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for architecture diagrams and design details.
+
 ## Architecture
 
 ```text
