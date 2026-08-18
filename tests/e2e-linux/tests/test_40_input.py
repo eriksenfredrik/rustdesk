@@ -39,6 +39,18 @@ def cleanup(controlled: Vm, controller: Vm) -> None:
     close_client_window(controller)
 
 
+# RustDesk's controlling-side keyboard/mouse grab does not intercept xdotool's
+# XTEST synthetic events, so injected input is never forwarded to the remote.
+# Verifying input needs a controller-side injection the grab captures (e.g. a
+# real evdev device via ydotool on the controller, or driving input over
+# RustDesk's own protocol) — tracked as future work. Capture itself works.
+_INPUT_GRAB_REASON = (
+    "rustdesk client keyboard grab does not capture xdotool/XTEST synthetic "
+    "events; input verification needs a real-device injection method"
+)
+
+
+@pytest.mark.xfail(reason=_INPUT_GRAB_REASON, strict=False)
 @pytest.mark.needs_screencast_consent
 def test_keyboard(clean_run: Path, controlled: Vm, controller: Vm) -> None:
     state = load_state()
@@ -69,6 +81,7 @@ def test_keyboard(clean_run: Path, controlled: Vm, controller: Vm) -> None:
         cleanup(controlled, controller)
 
 
+@pytest.mark.xfail(reason=_INPUT_GRAB_REASON, strict=False)
 @pytest.mark.needs_screencast_consent
 def test_mouse(clean_run: Path, controlled: Vm, controller: Vm) -> None:
     state = load_state()
