@@ -116,6 +116,48 @@ virt-viewer rd-controlled
 
 In the GNOME **Share Screen** dialog, select the screen, check **Remember this selection**, and click **Share**. Confirm that `~/.config/rustdesk/RustDesk_local.toml` contains `wayland-restore-token`. To preserve the grant in a reusable image, recreate or update the `pristine` snapshot after seeding it. The DRM variant requires no portal interaction or consent seed.
 
+## Continuous integration (sketch)
+
+Linux GitHub-hosted `ubuntu-latest` runners have exposed `/dev/kvm` since 2023, so nested virtualization is available for this harness. A future GitHub Actions job can prepare libvirt, run `e2e setup-host`, restore or build the VM images with `e2e build-images`, deploy a previously built RustDesk bundle, and finish with `e2e test`. The current `setup-host` implementation uses Arch-specific package names and `pacman`; an Ubuntu package mapping is therefore the small host-bootstrap adaptation needed before that exact command sequence can run unchanged on `ubuntu-latest`.
+
+The image bake is normally the dominant 15–20 minute VM step. Cache the downloaded Arch base image and provisioned qcow2 overlays with `actions/cache`, using a key that includes a hash of `images/cloud-init/**`. A cloud-init change must invalidate both overlays and their snapshots. The RustDesk bundle build—Cargo, Flutter, and vcpkg—is the other long pole. Cache those dependency/build inputs separately and publish the completed Flutter bundle as a workflow artifact so VM test jobs do not rebuild it.
+
+A representative job shape is:
+
+```yaml
+jobs:
+  e2e-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore VM image cache
+        uses: actions/cache@v4
+        # Key includes runner OS and hashFiles('tests/e2e-linux/images/cloud-init/**').
+      - name: Prepare libvirt host
+        # Install the Ubuntu package equivalents, then run the host setup entry point.
+      - name: Restore or build RustDesk bundle
+        # Restore Cargo/vcpkg/Flutter caches or download a bundle artifact.
+      - name: Build or reuse VM images
+        run: tests/e2e-linux/e2e build-images
+      - name: Deploy bundle
+        run: tests/e2e-linux/e2e deploy flutter/build/linux/x64/release/bundle
+      - name: Run stock E2E suite
+        run: tests/e2e-linux/e2e test
+      - name: Upload E2E artifacts
+        if: always()
+        # Upload ~/.local/share/rustdesk-e2e/artifacts/.
+```
+
+Once cached images exist, the full stock pytest invocation takes about one minute. On an unseeded stock runner, only smoke and connection-path coverage is meaningful: consent-gated video, input, and clipboard scenarios skip, while unattended capture is an expected failure. This still validates VM orchestration, deployment, RustDesk services, rendezvous, and direct-IP connectivity. The DRM variant planned for step 2 is the CI lane that exercises capture, input, and unattended operation without portal interaction.
+
+The controlled and controller VMs request approximately 6 GB of RAM in total. Standard GitHub-hosted Linux runners currently provide 16 GB, leaving enough capacity for QEMU, libvirt, the host RustDesk servers, and pytest.
+
+### Known limitations / step-2 work
+
+GNOME/mutter's one-time ScreenCast portal consent cannot currently be granted programmatically. Mutter refuses the available synthetic-input approaches: it does not expose the virtual-keyboard protocol, and a hot-plugged uinput device is not reliably accepted by the running session. Stock video, input, and clipboard coverage therefore needs either the manual consent seed described above or the DRM variant.
+
+The GTK4 payload applications, `pattern.py` and `input_sink.py`, still need a Wayland/virtio-gpu rendering and window-presentation pass. When launched over SSH into the GNOME session they render with `GSK_RENDERER=cairo`, but do not reliably become the fullscreen foreground surface. This path is exercised only by consent-gated tests on the DRM variant or a seeded stock VM. `GSK_RENDERER=cairo` is required for GTK4 payload rendering on the virtio-gpu guest.
+
 ## Building rustdesk on Arch (host)
 
 Use the pinned vcpkg checkout and build RustDesk with the Flutter feature:
