@@ -91,6 +91,10 @@ write_config() {
         printf "key = '%s'\n" "$KEY"
         if [[ "$ROLE" == controlled ]]; then
             printf "direct-server = 'Y'\n"
+            # Auto-accept password-authenticated connections so no local user
+            # has to click "Accept" on the connection-manager prompt.
+            printf "verification-method = 'use-permanent-password'\n"
+            printf "approve-mode = 'password'\n"
         else
             printf "default-connect-password = '%s'\n" "$PASSWORD"
         fi
@@ -129,9 +133,21 @@ USER_ID=''
 wait_for_user_server
 
 if [[ "$ROLE" == controlled ]]; then
-    password_output=''
-    if ! password_output=$(rustdesk --password "$PASSWORD" 2>&1); then
-        log "Failed to set the controlled VM password:"
+    # The user server answers --get-id before it can persist the permanent
+    # password, so set it and confirm it actually landed in the config,
+    # retrying until it does.
+    user_config=/home/testuser/.config/rustdesk/RustDesk.toml
+    password_set=0
+    for _ in $(seq 1 20); do
+        password_output=$(rustdesk --password "$PASSWORD" 2>&1) || true
+        if grep -Eq "^password = '.+'" "$user_config" 2>/dev/null; then
+            password_set=1
+            break
+        fi
+        sleep 2
+    done
+    if (( ! password_set )); then
+        log "Failed to persist the controlled VM password:"
         printf '%s\n' "$password_output" >&2
         exit 1
     fi
