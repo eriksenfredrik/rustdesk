@@ -72,8 +72,9 @@ rsync -a --delete /tmp/rustdesk-e2e/bundle/ /usr/share/rustdesk/
 ln -sfn /usr/share/rustdesk/rustdesk /usr/bin/rustdesk
 
 if [[ -n "$LIBDRMTAP" ]]; then
-    # This is the drm feature's dlopen path; verify at runtime if the loader adopts a versioned name.
-    install -D -m 0755 "$LIBDRMTAP" /usr/lib/rustdesk/libdrmtap.so
+    # The root --service loads this by absolute path as libdrmtap.so.0 (bare
+    # sonames are dev-only and refused for root); see libs/scrap/src/common/drmtap_dl.rs.
+    install -D -m 0755 "$LIBDRMTAP" /usr/lib/rustdesk/libdrmtap.so.0
 fi
 
 install -m 0644 /tmp/rustdesk-e2e/rustdesk.service \
