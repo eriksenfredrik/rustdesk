@@ -34,7 +34,7 @@ def main() -> None:
             window.present()
 
         @staticmethod
-        def draw(_area, context, width: int, height: int) -> None:
+        def draw(_area, context, width: int, height: int, *_user_data) -> None:
             for index, color in enumerate(PATTERN_COLORS):
                 row, column = divmod(index, 3)
                 context.set_source_rgb(*(channel / 255 for channel in color))
