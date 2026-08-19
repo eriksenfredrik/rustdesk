@@ -57,11 +57,11 @@ The deployable bundle is `flutter/build/linux/x64/release/bundle/`. Deploy it to
 deploy/deploy.sh flutter/build/linux/x64/release/bundle
 ```
 
-Use `--vm controlled` or `--vm controller` for a single guest. DRM-instrumented deployments use `--variant drm --libdrmtap /path/to/libdrmtap.so`; `--password` overrides the generated harness password. Run `deploy/deploy.sh --help` for the complete syntax.
+Use `--vm controlled` or `--vm controller` for a single guest. `--variant drm --libdrmtap /path/to/libdrmtap.so` marks and configures the deployment as the DRM-enabled build; the default `--variant stock` CLI value denotes the default build. `--password` overrides the generated harness password. Run `deploy/deploy.sh --help` for the complete syntax.
 
 The guest installer synchronizes the bundle to `/usr/share/rustdesk`, creates `/usr/bin/rustdesk`, installs and enables `/etc/systemd/system/rustdesk.service`, and seeds the root and `testuser` RustDesk configuration. A DRM deployment also installs `/usr/lib/rustdesk/libdrmtap.so`. The controller's Openbox session is configured to launch the RustDesk GUI.
 
-Deployment results are stored in `$E2E_STATE_DIR/state.json`, where `E2E_STATE_DIR` defaults to `~/.local/share/rustdesk-e2e`:
+Deployment results are stored in `$E2E_STATE_DIR/state.json`, where `E2E_STATE_DIR` defaults to `~/.local/share/rustdesk-e2e`. The literal `"variant": "stock"` value below identifies the default build; `"drm"` identifies the DRM-enabled build.
 
 ```json
 {
@@ -102,21 +102,21 @@ Each `./e2e test` invocation creates `$E2E_STATE_DIR/artifacts/<UTC-timestamp>/`
 
 ### Wayland consent and test markers
 
-An incoming controlled-side connection encounters two independent consent gates. RustDesk's connection-manager prompt is disabled for harness connections by password approval and permanent-password verification. GNOME's xdg-desktop-portal ScreenCast dialog is separate: it gates video capture, but does not gate the connection or RustDesk's root-service input path. The DRM variant bypasses the portal capture gate.
+An incoming controlled-side connection encounters two independent consent gates. RustDesk's connection-manager prompt is disabled for harness connections by password approval and permanent-password verification. GNOME's xdg-desktop-portal ScreenCast dialog is separate: it gates video capture, but does not gate the connection or RustDesk's root-service input path. The DRM-enabled build bypasses the portal capture gate.
 
 The test markers describe these differences:
 
-- `requires_drm` skips functionality that cannot operate through stock Wayland capture, such as the login screen.
-- `xfail_stock` runs on both variants but records the known stock limitation as an expected failure. Strict uses catch unexpected stock successes.
-- `needs_screencast_consent` runs automatically with DRM. On stock it runs only when the controlled user's RustDesk configuration contains a saved `wayland-restore-token`; otherwise it skips with instructions to seed consent.
+- `requires_drm` skips functionality on the default build when it cannot operate through portal-based Wayland capture, such as login-screen capture. It runs normally on the DRM-enabled build.
+- `xfail_stock` is the literal pytest annotation name for a known default-build limitation. The suite reports that test as an expected failure rather than a regression; strict expected failures also fail the suite if they unexpectedly pass. The same test runs normally on the DRM-enabled build.
+- `needs_screencast_consent` runs on the default build only when the controlled user's RustDesk configuration contains a saved `wayland-restore-token`; otherwise it is skipped with instructions to seed consent. It runs without a portal seed on the DRM-enabled build.
 
-To seed stock ScreenCast consent once, open the controlled VM's SPICE console and initiate a RustDesk connection:
+To seed ScreenCast consent for the default build once, open the controlled VM's SPICE console and initiate a RustDesk connection:
 
 ```bash
 virt-viewer rd-controlled
 ```
 
-In the GNOME **Share Screen** dialog, select the screen, check **Remember this selection**, and click **Share**. Confirm that `~/.config/rustdesk/RustDesk_local.toml` contains `wayland-restore-token`. To preserve the grant in a reusable image, recreate or update the `pristine` snapshot after seeding it. The DRM variant requires no portal interaction or consent seed.
+In the GNOME **Share Screen** dialog, select the screen, check **Remember this selection**, and click **Share**. Confirm that `~/.config/rustdesk/RustDesk_local.toml` contains `wayland-restore-token`. To preserve the grant in a reusable image, recreate or update the `pristine` snapshot after seeding it. The DRM-enabled build requires no portal interaction or consent seed.
 
 ## Continuous integration (sketch)
 
@@ -143,22 +143,22 @@ jobs:
         run: tests/e2e-linux/e2e build-images
       - name: Deploy bundle
         run: tests/e2e-linux/e2e deploy flutter/build/linux/x64/release/bundle
-      - name: Run stock E2E suite
+      - name: Run default-build E2E suite
         run: tests/e2e-linux/e2e test
       - name: Upload E2E artifacts
         if: always()
         # Upload ~/.local/share/rustdesk-e2e/artifacts/.
 ```
 
-Once cached images exist, the full stock pytest invocation takes about one minute. On an unseeded stock runner, only smoke and connection-path coverage is meaningful: consent-gated video, input, and clipboard scenarios skip, while unattended capture is an expected failure. This still validates VM orchestration, deployment, RustDesk services, rendezvous, and direct-IP connectivity. The DRM variant planned for step 2 is the CI lane that exercises capture, input, and unattended operation without portal interaction.
+Once cached images exist, the full default-build pytest invocation takes about one minute. On a runner without a saved portal consent token, only smoke and connection-path coverage is meaningful: video, input, and clipboard scenarios are skipped because their prerequisites cannot be established unattended, while unattended capture is reported as an expected failure. This still validates VM orchestration, deployment, RustDesk services, rendezvous, and direct-IP connectivity. A separate DRM-enabled-build CI lane exercises capture, input, and unattended operation without portal interaction.
 
 The controlled and controller VMs request approximately 6 GB of RAM in total. Standard GitHub-hosted Linux runners currently provide 16 GB, leaving enough capacity for QEMU, libvirt, the host RustDesk servers, and pytest.
 
 ### Known limitations / step-2 work
 
-GNOME/mutter's one-time ScreenCast portal consent cannot currently be granted programmatically. Mutter refuses the available synthetic-input approaches: it does not expose the virtual-keyboard protocol, and a hot-plugged uinput device is not reliably accepted by the running session. Stock video, input, and clipboard coverage therefore needs either the manual consent seed described above or the DRM variant.
+GNOME/mutter's one-time ScreenCast portal consent cannot currently be granted programmatically. Mutter refuses the available synthetic-input approaches: it does not expose the virtual-keyboard protocol, and a hot-plugged uinput device is not reliably accepted by the running session. Video, input, and clipboard coverage with the default build therefore needs either the manual consent seed described above or the DRM-enabled build.
 
-The GTK4 payload applications, `pattern.py` and `input_sink.py`, still need a Wayland/virtio-gpu rendering and window-presentation pass. When launched over SSH into the GNOME session they render with `GSK_RENDERER=cairo`, but do not reliably become the fullscreen foreground surface. Video verification therefore compares the RustDesk client view with a simultaneous virsh screenshot of the controlled desktop instead of depending on the synthetic pattern. The input payload remains relevant to consent-gated input tests. `GSK_RENDERER=cairo` is required for GTK4 payload rendering on the virtio-gpu guest.
+The GTK4 payload applications, `pattern.py` and `input_sink.py`, still need a Wayland/virtio-gpu rendering and window-presentation pass. When launched over SSH into the GNOME session they render with `GSK_RENDERER=cairo`, but do not reliably become the fullscreen foreground surface. Video verification therefore compares the RustDesk client view with a simultaneous virsh screenshot of the controlled desktop instead of depending on the synthetic pattern. The input payload remains relevant to tests that require screen-capture consent. `GSK_RENDERER=cairo` is required for GTK4 payload rendering on the virtio-gpu guest.
 
 ## Building rustdesk on Arch (host)
 
